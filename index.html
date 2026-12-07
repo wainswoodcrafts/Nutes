@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shogun Nutes Calculator</title>
+<meta name="theme-color" content="#0f1419">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Nutes Calc">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<style>
+  :root {
+    --bg: #0f1419;
+    --card: #1a2332;
+    --accent: #4ade80;
+    --text: #e7e9ea;
+    --muted: #8b98a5;
+    --border: #2f3336;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: system-ui, -apple-system, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    margin: 0;
+    padding: 16px;
+    line-height: 1.4;
+  }
+  h1 { font-size: 1.4rem; margin: 0 0 16px; color: var(--accent); }
+  h2 { font-size: 1.1rem; margin: 20px 0 10px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+  input, select {
+    width: 100%;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: #0f1419;
+    color: var(--text);
+    font-size: 1rem;
+    margin-bottom: 12px;
+  }
+  button {
+    background: var(--accent);
+    color: #000;
+    border: none;
+    padding: 12px 16px;
+    border-radius: 8px;
+    font-weight: 600;
+    width: 100%;
+    font-size: 1rem;
+    cursor: pointer;
+  }
+  button.secondary { background: #2f3336; color: var(--text); margin-top: 8px; }
+  .result-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.95rem;
+  }
+  .result-row:last-child { border-bottom: none; }
+  .ml { font-weight: 600; color: var(--accent); }
+  .note { font-size: 0.8rem; color: var(--muted); margin-top: 8px; }
+  .override input { width: 80px; display: inline-block; margin: 0; }
+  .flex { display: flex; gap: 8px; align-items: center; }
+  .flex input { flex: 1; }
+</style>
+</head>
+<body>
+<h1>Shogun Nutes Calculator</h1>
+
+<div class="card">
+  <h2>Plant Profile</h2>
+  <label>Strain name</label>
+  <input id="strain" type="text" placeholder="e.g. Green Crack" value="Green Crack">
+
+  <label>Expected flower weeks</label>
+  <input id="flowerWeeks" type="number" min="6" max="14" value="9">
+
+  <label>Veg start date</label>
+  <input id="vegStart" type="date">
+
+  <label>Flower start date (flip)</label>
+  <input id="flowerStart" type="date">
+
+  <button onclick="saveProfile()">Save Profile</button>
+</div>
+
+<div class="card">
+  <h2>Current Mix</h2>
+  <label>Mix volume (litres)</label>
+  <input id="volume" type="number" min="5" max="100" value="25" step="0.5">
+
+  <label>Current week (auto from dates, or override)</label>
+  <div class="flex">
+    <input id="week" type="number" min="1" max="20" value="1">
+    <button class="secondary" style="width:auto; padding:10px 12px;" onclick="calcWeek()">Auto</button>
+  </div>
+
+  <label>Stage</label>
+  <select id="stage">
+    <option value="seedling">Seedling / Start</option>
+    <option value="veg">Vegetative</option>
+    <option value="flower">Flower</option>
+    <option value="late">Late flower / finish</option>
+  </select>
+
+  <button onclick="calculate()">Calculate Doses</button>
+</div>
+
+<div class="card" id="results" style="display:none;">
+  <h2>Add to tank</h2>
+  <div id="resultsList"></div>
+  <p class="note">Target pH after mixing: 5.8–6.0 (coco). Your water starts at pH 7.0 / EC 0.4 — final EC = nutrients + 0.4.<br>
+  Silicon first (pre-mix if preferred). Equal parts A & B. Full tank change only.</p>
+  <p class="note"><strong>Foliar:</strong> Geisha Foliar (ready-to-use) every ~2 weeks if desired. Sumo foliar (2 ml/L) only at start of flower and ~day 28 if using it.</p>
+  <button class="secondary" onclick="checkWithGrok()" style="margin-top:12px;">Check with Grok</button>
+</div>
+
+<div class="card" id="overrides" style="display:none;">
+  <h2>Overrides (this mix only)</h2>
+  <div id="overrideList"></div>
+  <button class="secondary" onclick="applyOverrides()">Recalculate with overrides</button>
+</div>
+
+<script>
+// Lighter-side default schedule (ml per litre). Adjust later with light specs.
+// Products: Start, CocoA, CocoB, Katana, Silicon, CalMag, Zenzym, Sumo, PK, Dragon
+const schedule = {
+  seedling: { Start: 4, CocoA: 1.5, CocoB: 1.5, Katana: 0.2, Silicon: 1, CalMag: 0.5, Zenzym: 2.5 },
+  veg1:     { CocoA: 2.0, CocoB: 2.0, Katana: 0.2, Silicon: 1, CalMag: 0.5, Zenzym: 2.5 },
+  veg2:     { CocoA: 2.5, CocoB: 2.5, Katana: 0.2, Silicon: 1, CalMag: 0.5, Zenzym: 2.5 },
+  flower1:  { CocoA: 3.0, CocoB: 3.0, Katana: 0.2, Silicon: 1, CalMag: 0.5, Zenzym: 2.5, Sumo: 1.5 },
+  flower2:  { CocoA: 3.0, CocoB: 3.0, Silicon: 1, CalMag: 0.5, Zenzym: 2.5, Sumo: 2.0 },
+  flower3:  { CocoA: 2.5, CocoB: 2.5, Silicon: 1, CalMag: 0.5, Zenzym: 2.5, Sumo: 2.0, PK: 0.5 },
+  late:     { CocoA: 2.0, CocoB: 2.0, CalMag: 0.5, Zenzym: 2.5, Sumo: 1.5, PK: 0.5 },
+  finish:   { Dragon: 4.0, Sumo: 1.0 }
+};
+
+let currentRates = {};
+let volume = 25;
+
+function loadProfile() {
+  const p = JSON.parse(localStorage.getItem('plantProfile') || '{}');
+  if (p.strain) document.getElementById('strain').value = p.strain;
+  if (p.flowerWeeks) document.getElementById('flowerWeeks').value = p.flowerWeeks;
+  if (p.vegStart) document.getElementById('vegStart').value = p.vegStart;
+  if (p.flowerStart) document.getElementById('flowerStart').value = p.flowerStart;
+  calcWeek();
+}
+
+function saveProfile() {
+  const p = {
+    strain: document.getElementById('strain').value,
+    flowerWeeks: document.getElementById('flowerWeeks').value,
+    vegStart: document.getElementById('vegStart').value,
+    flowerStart: document.getElementById('flowerStart').value
+  };
+  localStorage.setItem('plantProfile', JSON.stringify(p));
+  alert('Profile saved');
+  calcWeek();
+}
+
+function calcWeek() {
+  const flowerStart = document.getElementById('flowerStart').value;
+  const vegStart = document.getElementById('vegStart').value;
+  const today = new Date();
+  today.setHours(0,0,0,0);
+
+  let week = 1;
+  let stage = 'veg';
+
+  if (flowerStart) {
+    const fs = new Date(flowerStart);
+    const diff = Math.floor((today - fs) / (1000*60*60*24));
+    if (diff >= 0) {
+      week = Math.floor(diff / 7) + 1;
+      stage = 'flower';
+      const fw = parseInt(document.getElementById('flowerWeeks').value) || 9;
+      if (week > fw - 1) stage = 'late';
+      if (week >= fw) stage = 'finish';
+    }
+  } else if (vegStart) {
+    const vs = new Date(vegStart);
+    const diff = Math.floor((today - vs) / (1000*60*60*24));
+    if (diff >= 0) {
+      week = Math.floor(diff / 7) + 1;
+      stage = week <= 1 ? 'seedling' : 'veg';
+    }
+  }
+
+  document.getElementById('week').value = week;
+  document.getElementById('stage').value = stage === 'seedling' ? 'seedling' :
+                                           stage === 'veg' ? 'veg' :
+                                           stage === 'flower' ? 'flower' : 'late';
+}
+
+function getBaseRates(stage, week) {
+  if (stage === 'seedling') return { ...schedule.seedling };
+  if (stage === 'veg') return week <= 2 ? { ...schedule.veg1 } : { ...schedule.veg2 };
+  if (stage === 'flower') {
+    if (week <= 2) return { ...schedule.flower1 };
+    if (week <= 4) return { ...schedule.flower2 };
+    return { ...schedule.flower3 };
+  }
+  if (stage === 'late') return { ...schedule.late };
+  return { ...schedule.finish };
+}
+
+function calculate() {
+  volume = parseFloat(document.getElementById('volume').value) || 25;
+  const week = parseInt(document.getElementById('week').value) || 1;
+  const stage = document.getElementById('stage').value;
+
+  currentRates = getBaseRates(stage, week);
+  renderResults(currentRates, volume);
+  renderOverrides(currentRates);
+}
+
+function renderResults(rates, vol) {
+  const list = document.getElementById('resultsList');
+  list.innerHTML = '';
+  // Mixing order: Silicon first, then CalMag, then A & B, then the rest
+  const order = ['Silicon','CalMag','CocoA','CocoB','Start','Katana','Zenzym','Sumo','PK','Dragon'];
+  order.forEach(p => {
+    if (rates[p]) {
+      const ml = (rates[p] * vol).toFixed(1);
+      const name = p === 'CocoA' ? 'Samurai Coco A' : p === 'CocoB' ? 'Samurai Coco B' : p === 'Start' ? 'Shogun Start' : p;
+      const row = document.createElement('div');
+      row.className = 'result-row';
+      row.style.cursor = 'pointer';
+      row.dataset.added = 'false';
+      row.innerHTML = `<span>${name}</span><span class="ml">${ml} ml</span>`;
+      row.onclick = function() {
+        const added = this.dataset.added === 'true';
+        this.dataset.added = added ? 'false' : 'true';
+        this.style.background = added ? '' : 'rgba(74, 222, 128, 0.15)';
+        this.style.opacity = added ? '1' : '0.6';
+        this.querySelector('.ml').style.textDecoration = added ? 'none' : 'line-through';
+      };
+      list.appendChild(row);
+    }
+  });
+  document.getElementById('results').style.display = 'block';
+  document.getElementById('overrides').style.display = 'block';
+}
+
+function renderOverrides(rates) {
+  const list = document.getElementById('overrideList');
+  list.innerHTML = '';
+  Object.keys(rates).forEach(p => {
+    const div = document.createElement('div');
+    div.className = 'result-row override';
+    div.innerHTML = `<span>${p}</span><input type="number" step="0.1" value="${rates[p]}" data-product="${p}" style="width:70px;"> ml/L`;
+    list.appendChild(div);
+  });
+}
+
+function applyOverrides() {
+  const inputs = document.querySelectorAll('#overrideList input');
+  inputs.forEach(inp => {
+    const p = inp.dataset.product;
+    const v = parseFloat(inp.value);
+    if (!isNaN(v)) currentRates[p] = v;
+  });
+  renderResults(currentRates, volume);
+}
+
+function checkWithGrok() {
+  const strain = document.getElementById('strain').value || 'unknown strain';
+  const flowerWeeks = document.getElementById('flowerWeeks').value || '?';
+  const week = document.getElementById('week').value || '?';
+  const stage = document.getElementById('stage').value;
+  const vol = volume || parseFloat(document.getElementById('volume').value) || 25;
+
+  let doseLines = '';
+  const order = ['Silicon','CalMag','CocoA','CocoB','Start','Katana','Zenzym','Sumo','PK','Dragon'];
+  order.forEach(p => {
+    if (currentRates[p]) {
+      const mlL = currentRates[p];
+      const ml = (mlL * vol).toFixed(1);
+      const name = p === 'CocoA' ? 'Samurai Coco A' : p === 'CocoB' ? 'Samurai Coco B' : p === 'Start' ? 'Shogun Start' : p;
+      doseLines += `- ${name}: ${mlL} ml/L → ${ml} ml for ${vol} L\n`;
+    }
+  });
+
+  const prompt = `Check these Shogun Samurai Coco nutrient doses for a cannabis grow.
+
+Setup:
+- Strain: ${strain}
+- Expected flower weeks: ${flowerWeeks}
+- Current stage: ${stage}
+- Current week: ${week}
+- Mix volume: ${vol} L (full tank change only, AutoPot, 50/50 Canna Professional Coco/perlite)
+- Starting water: pH 7.0 / EC 0.4
+- Target pH after mix: 5.8–6.0
+- Light: Lumatek Zeus 690W Pro 2.9, 5x5 ft tent, ~3 ft above canopy, start 25% in early veg and ramp to 100% in flower
+
+Current doses (lighter schedule):
+${doseLines}
+Is this appropriate for this week/stage under this light? Any adjustments recommended for lighter feeding on AutoPot coco, or warnings? Keep it practical. (This is a private chat — no history needed.)`;
+
+  const url = 'https://grok.com/?q=' + encodeURIComponent(prompt) + '#private';
+  window.open(url, '_blank');
+}
+
+window.onload = loadProfile;
+
+// Register service worker for offline + PWA installability
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').then(reg => {
+    console.log('SW registered', reg.scope);
+  }).catch(err => {
+    console.log('SW registration failed', err);
+  });
+}
+
+</script>
+</body>
+</html>
